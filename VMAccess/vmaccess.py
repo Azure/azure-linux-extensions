@@ -109,6 +109,26 @@ Configuration = ConfigurationProvider(get_linux_agent_conf_filename(OSName))
 MyDistro = dist_utils.get_my_distro(Configuration, OSName)
 
 
+class ErrorClarificationCode(object):
+    # Positive codes identify user errors; nonpositive codes identify system errors.
+    EnableFailed = 0
+    ConflictingSshOperations = 1
+    RemoveUserFailed = 2
+    MissingCredentials = 3
+    CreateAccountFailed = 4
+    Ssh2ConversionFailed = 5
+    PublicKeyGenerationFailed = 6
+    ConflictingDiskOperations = 7
+    DiskCheckFailed = -2
+    DiskRepairFailed = -3
+
+
+class VMAccessError(Exception):
+    def __init__(self, message, error_clarification_code):
+        super(VMAccessError, self).__init__(message)
+        self.error_clarification_code = error_clarification_code
+
+
 def main():
     logger.log("%s started to handle." % ExtensionShortName)
 
@@ -141,7 +161,8 @@ def enable():
                                           op=constants.WALAEventOperation.Enable,
                                           is_success=False,
                                           message="(03002)Argument error, conflicting operations")
-            raise Exception("Cannot reset sshd_config and remove a user in one operation.")
+            raise VMAccessError("Cannot reset sshd_config and remove a user in one operation.",
+                                ErrorClarificationCode.ConflictingSshOperations)
 
         _forcibly_reset_chap(hutil)
 
@@ -166,7 +187,9 @@ def enable():
     except Exception as e:
         hutil.error(("Failed to enable the extension with error: {0}, "
                      "stack trace: {1}").format(str(e), traceback.format_exc()))
-        hutil.do_exit(1, 'Enable', 'error', '0', "Enable failed: {0}".format(str(e)))
+        hutil.do_exit(1, 'Enable', 'error', '0', "Enable failed: {0}".format(str(e)),
+                      error_clarification_code=getattr(e, 'error_clarification_code',
+                                                       ErrorClarificationCode.EnableFailed))
 
 
 def _forcibly_reset_chap(hutil):
@@ -194,7 +217,8 @@ def _remove_user_account(user_name, hutil):
                                       op=constants.WALAEventOperation.Enable,
                                       is_success=False,
                                       message="(02102)Failed to remove user.")
-        raise Exception("Failed to remove user {0}".format(e))
+        raise VMAccessError("Failed to remove user {0}".format(e),
+                            ErrorClarificationCode.RemoveUserFailed)
 
     ext_utils.add_extension_event(name=hutil.get_name(),
                                   op=constants.WALAEventOperation.Enable,
@@ -228,7 +252,8 @@ def _set_user_account_pub_key(protect_settings, hutil):
 
     no_convert = False
     if not user_pass and not cert_txt and not ovf_env.SshPublicKeys:
-        raise Exception("No password or ssh_key is specified.")
+        raise VMAccessError("No password or ssh_key is specified.",
+                            ErrorClarificationCode.MissingCredentials)
 
     if user_pass is not None and len(user_pass) == 0:
         user_pass = None
@@ -246,7 +271,8 @@ def _set_user_account_pub_key(protect_settings, hutil):
                                       op=constants.WALAEventOperation.Enable,
                                       is_success=False,
                                       message="(02101)" + err_msg)
-        raise Exception(err_msg + " with " + error_string)
+        raise VMAccessError(err_msg + " with " + error_string,
+                            ErrorClarificationCode.CreateAccountFailed)
     hutil.log("Succeeded in creating the account or setting the password.")
 
     # Allow password authentication if user_pass is provided
@@ -262,7 +288,8 @@ def _set_user_account_pub_key(protect_settings, hutil):
             ext_utils.set_file_contents("temp.pub", cert_txt.strip())
             retcode, output = ext_utils.run_command_get_output(['ssh-keygen', '-i', '-f', 'temp.pub'])
             if retcode > 0:
-                raise Exception("Failed to convert SSH2 key to OpenSSH key.")
+                raise VMAccessError("Failed to convert SSH2 key to OpenSSH key.",
+                                    ErrorClarificationCode.Ssh2ConversionFailed)
             hutil.log("Succeeded in converting SSH2 key to OpenSSH key.")
             cert_txt = output
             os.remove("temp.pub")
@@ -309,7 +336,8 @@ def _set_user_account_pub_key(protect_settings, hutil):
                 retcode = ext_utils.run_command_and_write_stdout_to_file(
                     [constants.Openssl, 'x509', '-in', 'temp.crt', '-noout', '-pubkey'], "temp.pub")
                 if retcode > 0:
-                    raise Exception("Failed to generate public key file.")
+                    raise VMAccessError("Failed to generate public key file.",
+                                        ErrorClarificationCode.PublicKeyGenerationFailed)
 
                 # Deploy the converted key to a temp file, then write to
                 # authorized_keys using safe_write to honor remove_prior_keys.
@@ -566,7 +594,8 @@ def check_and_repair_disk(hutil):
             err_msg = ("check_disk and repair_disk was both specified."
                        "Only one of them can be specified")
             hutil.error(err_msg)
-            hutil.do_exit(1, 'Enable', 'error', '0', 'Enable failed.')
+            hutil.do_exit(1, 'Enable', 'error', '0', 'Enable failed.',
+                          error_clarification_code=ErrorClarificationCode.ConflictingDiskOperations)
 
         if check_disk:
             ext_utils.add_extension_event(name=hutil.get_name(), op="scenario", is_success=True, message="check_disk")
@@ -592,7 +621,8 @@ def _fsck_check(hutil):
     except Exception as e:
         hutil.error("Failed to run disk check with error: {0}, {1}".format(
             str(e), traceback.format_exc()))
-        hutil.do_exit(1, 'Check', 'error', '0', 'Check failed.')
+        hutil.do_exit(1, 'Check', 'error', '0', 'Check failed.',
+                      error_clarification_code=ErrorClarificationCode.DiskCheckFailed)
 
 
 def _fsck_repair(hutil, disk_name):
@@ -613,7 +643,8 @@ def _fsck_repair(hutil, disk_name):
             raise Exception("Failed to mount disks")
     except Exception as e:
         hutil.error("{0}, {1}".format(str(e), traceback.format_exc()))
-        hutil.do_exit(1, 'Repair', 'error', '0', 'Repair failed.')
+        hutil.do_exit(1, 'Repair', 'error', '0', 'Repair failed.',
+                      error_clarification_code=ErrorClarificationCode.DiskRepairFailed)
 
 def validate_ssh_path(pub_path, user_name):
     p = pwd.getpwnam(user_name)
