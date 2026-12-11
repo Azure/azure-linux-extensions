@@ -311,7 +311,7 @@ class HandlerUtility:
     def _set_most_recent_seq(self, seq):
         ext_utils.set_file_contents('mrseq', str(seq))
 
-    def do_status_report(self, operation, status, status_code, message):
+    def do_status_report(self, operation, status, status_code, message, error_clarification_code=None):
         self.log("{0},{1},{2},{3}".format(operation, status, status_code, message))
         tstamp = time.strftime(DateTimeFormat, time.gmtime())
         stat = [{
@@ -328,6 +328,12 @@ class HandlerUtility:
                 }
             }
         }]
+        if status == 'error' and error_clarification_code is not None:
+            stat[0]["status"]["substatus"] = [{
+                "name": "ErrorClarification",
+                "status": "error",
+                "code": error_clarification_code
+            }]
         stat_rept = json.dumps(stat)
         if self._context._status_file:
             tmp = "%s.tmp" % (self._context._status_file)
@@ -341,9 +347,13 @@ class HandlerUtility:
         if ext_utils.set_file_contents(heartbeat_file, health_report) is None:
             self.error('Unable to wite heartbeat info to ' + heartbeat_file)
 
-    def do_exit(self, exit_code, operation, status, code, message):
+    def do_exit(self, exit_code, operation, status, code, message, error_clarification_code=None):
         try:
-            self.do_status_report(operation, status, code, message)
+            if error_clarification_code is None:
+                self.do_status_report(operation, status, code, message)
+            else:
+                self.do_status_report(operation, status, code, message,
+                                      error_clarification_code=error_clarification_code)
         except Exception as e:
             self.log("Can't update status: " + str(e))
         sys.exit(exit_code)

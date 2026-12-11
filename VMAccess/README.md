@@ -25,6 +25,33 @@ VMAccess Extension can:
 * Instead, login to the VM and use built-in tools (e.g. usermod, chage, etc) to manage unprivileged users.
 
 # User Guide
+## Error clarifications
+
+Failed operations can include an `ErrorClarification` entry in the status
+`substatus` array, for example:
+
+```json
+"substatus": [{"name": "ErrorClarification", "status": "error", "code": 3}]
+```
+
+Positive codes identify user errors; nonpositive codes identify system errors.
+Each code below identifies one reporting or exception-raising site. Existing
+operation status codes, messages, exit codes, and success/failure conditions are
+unchanged. Successful operations do not include this substatus.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Unclassified enable failure |
+| 1 | Removing a user conflicts with modifying SSH configuration |
+| 2 | User removal failed |
+| 3 | No password, SSH key, or provisioning SSH public key was available |
+| 4 | Account creation or password update returned an error |
+| 5 | SSH2-to-OpenSSH key conversion failed |
+| 6 | Certificate public-key generation failed |
+| 7 | Disk check and disk repair were both requested |
+| -2 | Disk check failed |
+| -3 | Disk repair failed |
+
 ## 1. Configuration schema
 ### 1.1. Public configuration
 
