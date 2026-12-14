@@ -275,7 +275,7 @@ def _set_user_account_pub_key(protect_settings, hutil):
             ovf_env.UserName = user_name
             if no_convert:
                 if cert_txt:
-                    pub_path = ovf_env.prepare_dir(pub_path, MyDistro)
+                    pub_path = ovf_env.prepare_dir(pub_path, MyDistro, allowsymlink=False)
                     validate_ssh_path(pub_path, user_name)
                     final_cert_txt = cert_txt
                     if not cert_txt.endswith("\n"):

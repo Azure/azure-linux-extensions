@@ -41,7 +41,7 @@ if not hasattr(subprocess, 'check_output'):
     subprocess.CalledProcessError = CalledProcessError
     
 
-def change_owner(file_path, user):
+def change_owner(file_path, user, allowsymlink=True):
     """
     Lookup user.  Attempt chown 'filepath' to 'user'.
     """
@@ -51,19 +51,22 @@ def change_owner(file_path, user):
     except (KeyError, EnvironmentError):
         pass
     if p is not None:
-        os.chown(file_path, p[2], p[3])
+        if allowsymlink:
+            os.chown(file_path, p[2], p[3])
+        else:
+            os.lchown(file_path, p[2], p[3]) # what does this do.
 
 
-def create_dir(dir_path, user, mode):
+def create_dir(dir_path, user, mode, allowsymlink=True):
     """
     Attempt os.makedirs, catch all exceptions.
     Call ChangeOwner afterwards.
     """
     try:
-        os.makedirs(dir_path, mode)
+        os.makedirs(dir_path, mode, allowsSymlink=allowsymlink)
     except EnvironmentError:
         pass
-    change_owner(dir_path, user)
+    change_owner(dir_path, user, allowsymlink=allowsymlink)
 
 
 def encode_for_writing_to_file(contents):
