@@ -81,6 +81,19 @@ class TestValidateSshPathKeyError(unittest.TestCase):
         with self.assertRaises(KeyError):
             vmaccess.validate_ssh_path('/home/nouser/.ssh/authorized_keys', 'nouser')
 
+    @patch('pwd.getpwnam', return_value=MagicMock(pw_uid=1000))
+    @patch('os.path.exists', return_value=False)
+    @patch('os.path.islink')
+    def test_rejects_symlink_in_any_component(self, mock_islink, mock_exists, mock_pwd):
+        pub_path = '/home/user/.ssh/authorized_keys'
+        for symlink in ('/home', '/home/user', '/home/user/.ssh', pub_path):
+            with self.subTest(symlink=symlink):
+                # islink returns true if 'path' is equal to whichever path component is currently assinged as being a symlink
+                mock_islink.side_effect = lambda path: path == symlink
+                reason = 'is a symlink' if symlink == pub_path else 'contains an intermediate symlink'
+                with self.assertRaisesRegex(
+                        Exception, r'^Refusing to write: /home/user/\.ssh/authorized_keys ' + reason + '$'):
+                    vmaccess.validate_ssh_path(pub_path, 'user')
 
 class TestSafeWriteAuthorizedKeys(unittest.TestCase):
     @patch('os.close')
