@@ -173,7 +173,7 @@ class OvfEnv(object):
             ovf_env.SshKeyPairs += [[fp, path]]
         return ovf_env
 
-    def prepare_dir(self, filepath, distro, allowsymlink=True):
+    def prepare_dir(self, filepath, distro):
         """
         Create home dir for self.UserName
         Change owner and return path.
@@ -185,7 +185,7 @@ class OvfEnv(object):
             return None
         dir_name = path.rsplit('/', 1)[0]
         if dir_name != "":
-            ext_utils.create_dir(dir_name, "root", 0o700, allowsymlink)
+            ext_utils.create_dir(dir_name, "root", 0o700)
             if path.startswith(os.path.normpath(home + "/" + self.UserName + "/")):
-                ext_utils.create_dir(dir_name, self.UserName, 0o700, allowsymlink)
+                ext_utils.create_dir(dir_name, self.UserName, 0o700)
         return path
