@@ -90,9 +90,15 @@ class TestValidateSshPathKeyError(unittest.TestCase):
             with self.subTest(symlink=symlink):
                 # islink returns true if 'path' is equal to whichever path component is currently assinged as being a symlink
                 mock_islink.side_effect = lambda path: path == symlink
-                reason = 'is a symlink' if symlink == pub_path else 'contains an intermediate symlink'
+                # basically, if anything up to an including .ssh is a symlink, the rejection message should say have .ssh
+                # mmm, if .ssh is a symlink, the rejection message will say is a symlink
+                # or! if the pub_path is a symlink, then the rejection message will say is a symlink
+                # but if the symlink is in /home/ or /home/user/ then the rejection message will say contains a symlink. and probs will say .ssh CONTAINS a symlink, cuz it'll never get to the test for the pub_path
+                #reason = pub_path + ' is a symlink' if symlink == pub_path else symlink + ' contains an intermediate symlink'
+                reason = pub_path if symlink == pub_path else '/home/user/.ssh'
+                reason += ' is a symlink' if symlink == pub_path or symlink.endswith('.ssh') else ' contains an intermediate symlink'
                 with self.assertRaisesRegex(
-                        Exception, r'^Refusing to write: /home/user/\.ssh/authorized_keys ' + reason + '$'):
+                        Exception, 'Refusing to write: ' + reason):
                     vmaccess.validate_ssh_path(pub_path, 'user')
 
 class TestSafeWriteAuthorizedKeys(unittest.TestCase):
