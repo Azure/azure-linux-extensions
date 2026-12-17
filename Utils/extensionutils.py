@@ -51,7 +51,7 @@ def change_owner(file_path, user):
     except (KeyError, EnvironmentError):
         pass
     if p is not None:
-        os.chown(file_path, p[2], p[3])
+        os.chown(file_path, p[2], p[3]) 
 
 
 def create_dir(dir_path, user, mode):

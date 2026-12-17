@@ -272,6 +272,7 @@ def _set_user_account_pub_key(protect_settings, hutil):
         try:
             pub_path = os.path.join('/home/', user_name, '.ssh',
                                     'authorized_keys')
+            validate_ssh_path(pub_path, user_name)
             ovf_env.UserName = user_name
             if no_convert:
                 if cert_txt:
@@ -628,10 +629,20 @@ def validate_ssh_path(pub_path, user_name):
 def _validate_path_safe(path, uid, user_name):
     if os.path.islink(path):
         raise Exception("Refusing to write: {0} is a symlink".format(path))
+    if _contains_symlink(path):
+        raise Exception("Refusing to write: {0} contains an intermediate symlink".format(path))
     if os.path.exists(path):
         st = os.lstat(path)
         if st.st_uid != uid and st.st_uid != 0:
             raise Exception("Refusing to write: {0} is not owned by {1} or root".format(path, user_name))
+
+def _contains_symlink(path):
+    current_dir = os.sep if os.path.isabs(path) else os.getcwd()
+    for component in path.split(os.sep):
+        current_dir = os.path.join(current_dir, component)
+        if os.path.islink(current_dir):
+            return True
+    return False
 
 def safe_write_authorized_keys(pub_path, contents, append=False):
     bytes_to_write = ext_utils.encode_for_writing_to_file(contents)
