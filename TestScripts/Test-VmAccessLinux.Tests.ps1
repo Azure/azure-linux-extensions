@@ -29,6 +29,42 @@ function Test-Check([string] $Name, [scriptblock] $Body) {
 }
 
 try {
+    Test-Check 'JSON persistence preserves empty singleton and multiple-result arrays' {
+        $path = Join-Path $testDirectory 'json-array.json'
+        try {
+            foreach ($count in @(0, 1, 2)) {
+                $results = @(for ($index = 0; $index -lt $count; $index++) {
+                    @{ name = "case-$index"; status = 'Passed' }
+                })
+                Write-JsonFile $path $results
+                $document = [Text.Json.JsonDocument]::Parse([IO.File]::ReadAllText($path))
+                try {
+                    $root = $document.RootElement
+                    Assert-True ($root.ValueKind -eq 'Array') "Results with $count cases are not a JSON array"
+                    Assert-True ($root.GetArrayLength() -eq $count) 'Result count changed'
+                    for ($index = 0; $index -lt $count; $index++) {
+                        Assert-True ($root[$index].GetProperty('name').GetString() -eq "case-$index") 'Result name changed'
+                        Assert-True ($root[$index].GetProperty('status').GetString() -eq 'Passed') 'Result status changed'
+                    }
+                }
+                finally { $document.Dispose() }
+            }
+        }
+        finally { Remove-Item -LiteralPath $path -Force }
+    }
+    Test-Check 'JSON persistence keeps resource metadata as an object' {
+        $path = Join-Path $testDirectory 'json-object.json'
+        try {
+            Write-JsonFile $path @{ resourceGroup = 'owned-test-group' }
+            $document = [Text.Json.JsonDocument]::Parse([IO.File]::ReadAllText($path))
+            try {
+                Assert-True ($document.RootElement.ValueKind -eq 'Object') 'Metadata is not a JSON object'
+                Assert-True ($document.RootElement.GetProperty('resourceGroup').GetString() -eq 'owned-test-group') 'Metadata changed'
+            }
+            finally { $document.Dispose() }
+        }
+        finally { Remove-Item -LiteralPath $path -Force }
+    }
     Test-Check 'operation deadline never extends its parent' {
         $script:OperationDeadline = [DateTime]::UtcNow.AddSeconds(30)
         Assert-True ((Get-OperationDeadline 300) -eq $script:OperationDeadline) 'Extended parent budget'
@@ -347,6 +383,56 @@ try {
         Invoke-Suite
         Assert-True ($script:ParsedCommands -eq 4) 'Did not check every SSH recovery command'
     }
+    Test-Check 'forbidden guest state fails even when later shell commands succeed' {
+        $script:GuestAssertions = @{}
+        function Invoke-Case {
+            param($Name, $Body)
+            if ($Name -in @('remove-user', 'missing-credentials', 'ssh-recovery')) {
+                $script:AssertionCase = $Name
+                $script:GuestAssertions[$Name] = [Collections.Generic.List[string]]::new()
+                & $Body
+            }
+        }
+        function Set-VmAccess { }
+        function Assert-Account { }
+        function Invoke-Guest { @{ setting = 'test-key'; publicKey = 'test-public-key' } }
+        function Invoke-GuestCommand {
+            param($Command)
+            $script:GuestAssertions[$script:AssertionCase].Add($Command)
+        }
+        Invoke-Suite
+        $stubs = @'
+/usr/sbin/sshd() { return 0; }
+test() { return 0; }
+getent() { [[ "$*" == *"$forbidden"* ]]; }
+grep() { [[ "$*" == *vmaccess-restore-marker* || "$*" == *"$forbidden"* ]]; }
+iptables() { [[ "$*" == *ACCEPT* || "$*" == *"$forbidden"* ]]; }
+'@
+        $checks = @(
+            @{ Case = 'remove-user'; Index = 0; Forbidden = 'passwd vmaccess-remove' }
+            @{ Case = 'remove-user'; Index = 0; Forbidden = '^vmaccess-remove ' }
+            @{ Case = 'missing-credentials'; Index = 0; Forbidden = 'passwd vmaccess-none' }
+            @{ Case = 'ssh-recovery'; Index = 1; Forbidden = '^InvalidVmAccessDirective' }
+            @{ Case = 'ssh-recovery'; Index = 1; Forbidden = '-j REJECT' }
+            @{ Case = 'ssh-recovery'; Index = 1; Forbidden = '-j DROP' }
+            @{ Case = 'ssh-recovery'; Index = 2; Forbidden = '^# changed-after-backup' }
+        )
+        foreach ($check in $checks) {
+            # Omit fixture writes; only run assertions against stubbed guest commands.
+            $command = ($script:GuestAssertions[$check.Case][$check.Index] -split '\r?\n' |
+                Where-Object { $_ -notmatch '^(mkdir|printf|cp) ' }) -join "`n"
+            foreach ($present in @($false, $true)) {
+                $forbidden = if ($present) { $check.Forbidden } else { 'never-match-this-fixture' }
+                $source = "forbidden='$forbidden'`n$stubs`n$command`ntrue".Replace("`r`n", "`n")
+                $run = {
+                    $null = Invoke-Native 'wsl.exe' @('-d', 'Ubuntu', '--exec', 'timeout', '--kill-after=2s', '10s',
+                        'bash', '-euo', 'pipefail', '-c', $source) "forbidden state: $($check.Forbidden), present=$present" 20
+                }
+                if ($present) { Assert-Throws $run 'Native exit code 1' }
+                else { & $run }
+            }
+        }
+    }
     Test-Check 'watchdog propagates successful and failing workers' {
         Invoke-ValidationWatchdog 'exit 0' 10
         Assert-Throws { Invoke-ValidationWatchdog 'exit 9' 10 } 'exit 9'
@@ -395,6 +481,45 @@ try {
         Start-Validation
         Assert-True (-not (Test-Path -LiteralPath $script:StagingDirectorySeen)) 'Build staging survived cleanup'
     }
+    Test-Check 'fresh and reused output directories have current-user-only DACLs' {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        foreach ($reuse in @($false, $true)) {
+            $OutputDirectory = Join-Path $testDirectory "output-acl-$reuse"
+            $ValidateOnly = $true
+            if ($reuse) {
+                $null = New-Item -ItemType Directory -Path $OutputDirectory
+                $acl = Get-Acl -LiteralPath $OutputDirectory
+                foreach ($sid in @('S-1-1-0', 'S-1-5-32-545')) {
+                    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                        [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl',
+                        'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+                }
+                Set-Acl -LiteralPath $OutputDirectory -AclObject $acl
+            }
+            function Build-VmAccess {
+                foreach ($directory in @($script:OutputDirectory, $script:PrivateDirectory)) {
+                    $acl = Get-Acl -LiteralPath $directory
+                    Assert-True $acl.AreAccessRulesProtected 'Directory still inherits access rules'
+                    $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+                    Assert-True ($rules.Count -eq 1) 'Directory retained additional access rules'
+                    $rule = $rules[0]
+                    Assert-True ($rule.IdentityReference -eq $identity) 'Directory grants access to another user'
+                    Assert-True ($rule.AccessControlType -eq 'Allow') 'Directory rule is not an allow rule'
+                    Assert-True ($rule.FileSystemRights -eq 'FullControl') 'Current user lacks full control'
+                    Assert-True ($rule.InheritanceFlags -eq 'ContainerInherit,ObjectInherit') 'Rule does not propagate to files and directories'
+                    Assert-True ($rule.PropagationFlags -eq 'None') 'Rule has unexpected propagation restrictions'
+                }
+                $archive = Join-Path $script:OutputDirectory 'diagnostics.zip'
+                [IO.File]::WriteAllText($archive, 'diagnostic fixture')
+                $acl = Get-Acl -LiteralPath $archive
+                $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+                Assert-True ($rules.Count -eq 1) 'Diagnostic archive inherited additional access rules'
+                Assert-True ($rules[0].IdentityReference -eq $identity) 'Diagnostic archive grants access to another user'
+                Assert-True $rules[0].IsInherited 'Diagnostic archive did not inherit the restricted DACL'
+            }
+            Start-Validation
+        }
+    }
     Test-Check 'private cleanup never recursively deletes unexpected subdirectories' {
         $script:PrivateDirectory = Join-Path $testDirectory 'private-with-child'
         $child = Join-Path $script:PrivateDirectory 'unexpected'
@@ -416,6 +541,68 @@ try {
                 Remove-Item -LiteralPath $script:PrivateDirectory -Recurse -Force
             }
         }
+    }
+    Test-Check 'local-only validation fails when private cleanup fails' {
+        $OutputDirectory = Join-Path $testDirectory 'local-only-cleanup-failure'
+        $ValidateOnly = $true
+        function Build-VmAccess { }
+        function Remove-PrivateArguments { throw 'local-only cleanup failure' }
+        try {
+            Assert-Throws { Start-Validation } 'local-only cleanup failure'
+            $trace = Get-Content -LiteralPath (Join-Path $OutputDirectory 'trace.log') -Raw
+            Assert-True ($trace -match 'LOCAL CLEANUP FAILED: local-only cleanup failure') 'Cleanup failure was not logged'
+        }
+        finally {
+            if (Test-Path -LiteralPath $script:PrivateDirectory) {
+                Remove-Item -LiteralPath $script:PrivateDirectory -Recurse -Force
+            }
+        }
+    }
+    Test-Check 'result and trace write failures cannot bypass cloud or private cleanup' {
+        $OutputDirectory = Join-Path $testDirectory 'persistence-failure'
+        $script:CleanupRequests = [Collections.Generic.List[string]]::new()
+        $script:TraceWarnings = [Collections.Generic.List[string]]::new()
+        function Build-VmAccess {
+            $script:GroupCreated = $true
+            $script:Group = 'owned-test-group'
+            $script:GroupId = '/test-group'
+            [IO.File]::WriteAllText((Join-Path $script:PrivateDirectory 'secret.txt'), 'private fixture')
+            throw 'primary validation failure'
+        }
+        function Write-JsonFile { throw [IO.IOException]::new('results volume full') }
+        function Add-Content { throw [IO.IOException]::new('trace volume full') }
+        function Invoke-Arm {
+            param($Method, $Path, [switch] $AllowFailure)
+            $script:CleanupRequests.Add($Method)
+            if ($Method -eq 'GET' -and -not $AllowFailure) {
+                return @{ Body = @{ tags = @{ RunId = $script:RunId } } }
+            }
+            if ($Method -eq 'DELETE') { return @{ StatusCode = 202 } }
+            return @{ StatusCode = 404 }
+        }
+        function Wait-Operation { }
+        Assert-Throws {
+            Start-Validation 3>&1 | ForEach-Object {
+                if ($_ -is [Management.Automation.WarningRecord]) {
+                    $script:TraceWarnings.Add($_.Message)
+                }
+            }
+        } 'primary validation failure'
+        Assert-True (($script:CleanupRequests -join ',') -eq 'GET,DELETE,GET') 'Cloud deletion was not requested and verified'
+        Assert-True (-not (Test-Path -LiteralPath $script:PrivateDirectory)) 'Private staging survived persistence failures'
+        Assert-True ($script:TraceWarnings.Count -gt 0) 'Trace persistence failures were hidden'
+        Assert-True (($script:TraceWarnings -join "`n") -match 'TRACE WRITE FAILED: trace volume full') 'Missing trace failure warning'
+    }
+    Test-Check 'result persistence failure is reported without failing local validation' {
+        $OutputDirectory = Join-Path $testDirectory 'best-effort-results'
+        $ValidateOnly = $true
+        function Build-VmAccess { }
+        function Write-JsonFile { throw [IO.IOException]::new('results volume full') }
+        Start-Validation
+        Assert-True (-not (Test-Path -LiteralPath $script:PrivateDirectory)) 'Private staging survived results failure'
+        $trace = Get-Content -LiteralPath (Join-Path $OutputDirectory 'trace.log') -Raw
+        Assert-True ($trace -match 'RESULTS WRITE FAILED: results volume full') 'Results persistence failure was hidden'
+        Assert-True ($trace -notmatch 'Results saved') 'Claimed results were saved after persistence failed'
     }
     Assert-True (@(Get-ChildItem -LiteralPath $testDirectory -File).Count -eq 0) 'Temporary arguments leaked'
     Write-Host "ALL $passed TIMEOUT TESTS PASSED."

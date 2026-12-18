@@ -41,6 +41,8 @@ The VM has a Standard public IP for explicit outbound access, not inbound access
 - `password-and-key`: combined credentials and password-required sudo.
 - `sudo-preservation`: passwordless sudo toggling, empty-password handling,
   preservation of other users' sudo permissions across updates and removal.
+  Sudo checks require an explicit all-commands grant with root run-as permission,
+  in addition to probing whether sudo requires a password.
 - `expiration`: future and expired account policy, plus key/password verification.
 - `remove-user`: account, home, authorized keys and sudo-entry removal.
 - `missing-credentials`: absent and empty passwords without OVF fallback keys.
@@ -97,8 +99,10 @@ temporary JSON files or the worker command line. Private build staging uses a
 unique child of the protected results directory rather than the system Temp
 directory, so normal Temp cleanup cannot remove state needed by a long run.
 Private directory cleanup accepts an already absent working directory and logs
-that condition. Other local cleanup errors remain failures and are logged without
-replacing an earlier validation failure.
+that condition. Other local cleanup errors remain failures, including with
+`-ValidateOnly`, and are logged without replacing an earlier validation failure.
+Trace writes and final results persistence are best-effort: failures are reported
+without bypassing resource-group deletion or private-directory cleanup.
 
 Run the offline timeout regression checks without creating Azure resources:
 
@@ -108,10 +112,12 @@ Run the offline timeout regression checks without creating Azure resources:
 
 Results default to `%LOCALAPPDATA%\VmAccessValidation\<timestamp>-<run-id>`.
 Use `-OutputDirectory` to override. The directory is restricted to the current
-Windows user and contains `trace.log`, `results.json`, `resources.json`, the built
+Windows user, replacing any existing explicit or inherited access grants, and
+contains `trace.log`, `results.json`, `resources.json`, the built
 ZIP, and downloaded diagnostic archives. Passwords, bearer tokens and SAS values
 are redacted from tracing. Guest archives can still contain sensitive diagnostics;
 keep them private.
+`results.json` is always an array, including `[]` when no cases have completed.
 
 Every failing case triggers CustomScript log collection and a blob download to
 the local output directory before guest state is restored. A final archive is

@@ -73,6 +73,64 @@ class PayloadTests(unittest.TestCase):
                     guest.verify_payload({"sha256": "package"})
 
 
+class SudoPermissionTests(unittest.TestCase):
+    def validate(self, specification, passwordless=True, returncode=0, stderr=""):
+        listing = ("Matching Defaults entries for vmaccess-test on guest:\n"
+                   "    env_reset\n\n"
+                   "User vmaccess-test may run the following commands on guest:\n"
+                   "    " + specification + "\n")
+        with patch.object(guest.pwd, "getpwnam", return_value=SimpleNamespace(pw_name="vmaccess-test")), \
+                patch.object(guest, "run", return_value=listing), \
+                patch.object(guest.subprocess, "run",
+                             return_value=SimpleNamespace(returncode=returncode, stderr=stderr)) as probe:
+            result = guest.validate_account({"username": "vmaccess-test", "passwordless": passwordless})
+            probe.assert_called_once_with(
+                ["su", "-", "vmaccess-test", "-c", "sudo -k; sudo -n true"],
+                stdout=guest.subprocess.PIPE, stderr=guest.subprocess.PIPE,
+                universal_newlines=True, timeout=30,
+            )
+            return result
+
+    def test_rejects_restricted_commands_or_non_root_run_as(self):
+        for specification in (
+            "(ALL) NOPASSWD: /usr/bin/true",
+            "(ALL : ALL) NOPASSWD: /usr/bin/true",
+            "(daemon) NOPASSWD: ALL",
+            "(daemon : root) NOPASSWD: ALL",
+            "(ALL, !root) NOPASSWD: ALL",
+            "(ALL, !#0) NOPASSWD: ALL",
+            "(root, !ALL) NOPASSWD: ALL",
+            "(ALL) NOPASSWD: ALL, !/bin/sh",
+            "(ALL) NOPASSWD: /usr/bin/ALL",
+        ):
+            with self.subTest(specification=specification):
+                with self.assertRaisesRegex(RuntimeError, "Missing administrator sudo permissions"):
+                    self.validate(specification)
+
+    def test_accepts_all_commands_as_root(self):
+        for run_as in ("ALL", "ALL : ALL", "root", "#0", "daemon, root : staff"):
+            with self.subTest(run_as=run_as):
+                self.assertEqual({}, self.validate("(" + run_as + ") NOPASSWD: ALL"))
+                self.assertEqual({}, self.validate(
+                    "(" + run_as + ") ALL", passwordless=False, returncode=1,
+                    stderr="sudo: a password is required",
+                ))
+
+    def test_preserves_password_policy_probe(self):
+        for passwordless, returncode, stderr, message in (
+            (True, 1, "sudo: a password is required", "Passwordless sudo failed"),
+            (False, 0, "", "Sudo must require a password"),
+            (False, 1, "sudo: command not allowed", "Sudo must require a password"),
+        ):
+            with self.subTest(passwordless=passwordless, returncode=returncode, stderr=stderr):
+                with self.assertRaisesRegex(RuntimeError, message):
+                    self.validate("(ALL) NOPASSWD: ALL", passwordless, returncode, stderr)
+
+    def test_passwordless_tag_must_apply_to_administrator_commands(self):
+        with self.assertRaisesRegex(RuntimeError, "Passwordless sudo failed"):
+            self.validate("(ALL) ALL\n    (ALL) NOPASSWD: /usr/bin/true")
+
+
 class AccountStateTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

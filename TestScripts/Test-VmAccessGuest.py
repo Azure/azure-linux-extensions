@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import shutil
 import stat
 import subprocess
@@ -250,14 +251,22 @@ def validate_account(request):
             require(actual == expected, "Unexpected or duplicate authorized keys")
     if "passwordless" in request:
         listing = run(["sudo", "-l", "-U", username])
-        require("ALL" in listing, "Missing administrator sudo permissions")
+        administrator_specs = []
+        for run_as, commands in re.findall(r"^\s*\(([^)\n]+)\)[ \t]*(.+)$", listing, re.MULTILINE):
+            users = {user.strip() for user in run_as.split(":", 1)[0].split(",")}
+            if (users.intersection({"ALL", "root", "#0"})
+                    and not any(user.startswith("!") for user in users)
+                    and re.fullmatch(r"(?:[A-Z_]+:\s*)*ALL", commands.strip())):
+                administrator_specs.append(commands)
+        require(administrator_specs, "Missing administrator sudo permissions")
         result = subprocess.run(
             ["su", "-", username, "-c", "sudo -k; sudo -n true"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             universal_newlines=True, timeout=30
         )
         if request["passwordless"]:
-            require("NOPASSWD" in listing and result.returncode == 0, "Passwordless sudo failed")
+            require(any("NOPASSWD:" in commands for commands in administrator_specs)
+                    and result.returncode == 0, "Passwordless sudo failed")
         else:
             require(result.returncode == 1 and "password" in result.stderr.lower(),
                     "Sudo must require a password")

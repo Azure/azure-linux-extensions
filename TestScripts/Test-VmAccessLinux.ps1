@@ -124,12 +124,15 @@ function Protect-Text([string] $Text) {
 function Write-Step([string] $Message) {
     $line = "[$([DateTime]::UtcNow.ToString('o'))] runCorrelationId=$script:RunId $(Protect-Text $Message)"
     Write-Host $line
-    if ($script:TracePath) { Add-Content -LiteralPath $script:TracePath -Value $line -Encoding utf8 }
+    if ($script:TracePath) {
+        try { Add-Content -LiteralPath $script:TracePath -Value $line -Encoding utf8 }
+        catch { Write-Warning (Protect-Text "TRACE WRITE FAILED: $($_.Exception.Message)") -WarningAction Continue }
+    }
     $script:LastUpdate = [DateTime]::UtcNow
 }
 
 function Write-JsonFile([string] $Path, $Value) {
-    [IO.File]::WriteAllText($Path, ($Value | ConvertTo-Json -Depth 60), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($Path, (ConvertTo-Json -InputObject $Value -Depth 60), [Text.UTF8Encoding]::new($false))
 }
 
 function Remove-PrivateArguments {
@@ -604,16 +607,18 @@ function Invoke-Suite {
         Assert-Account 'vmaccess-remove' @{ keys = @($key.publicKey) }
         Set-VmAccess @{ remove_user = 'vmaccess-remove' }
         $null = Invoke-GuestCommand @'
-! getent passwd vmaccess-remove
+if getent passwd vmaccess-remove; then exit 1; fi
 test ! -e /home/vmaccess-remove
-if test -f /etc/sudoers.d/waagent; then ! grep -q '^vmaccess-remove ' /etc/sudoers.d/waagent; fi
+if test -f /etc/sudoers.d/waagent; then
+    if grep -q '^vmaccess-remove ' /etc/sudoers.d/waagent; then exit 1; fi
+fi
 '@
     }
     Invoke-Case 'missing-credentials' {
         # The VM was password-provisioned, so OVF contains no fallback keys.
         Set-VmAccess @{ username = 'vmaccess-none' } @{} 'No password or ssh_key is specified'
         Set-VmAccess @{ username = 'vmaccess-none'; password = '' } @{} 'No password or ssh_key is specified'
-        $null = Invoke-GuestCommand '! getent passwd vmaccess-none'
+        $null = Invoke-GuestCommand 'if getent passwd vmaccess-none; then exit 1; fi'
     }
     Invoke-Case 'provisioning-key-fallback' {
         $key = Invoke-Guest @{ operation = 'key'; format = 'rsa' }
@@ -652,9 +657,9 @@ iptables -I OUTPUT 1 -p tcp -m tcp --sport 22 -j DROP
         Set-VmAccess @{ reset_ssh = $true }
         $null = Invoke-GuestCommand @'
 /usr/sbin/sshd -t
-! grep -q '^InvalidVmAccessDirective' /etc/ssh/sshd_config
-! iptables -C INPUT -p tcp -m tcp --dport 22 -j REJECT
-! iptables -C OUTPUT -p tcp -m tcp --sport 22 -j DROP
+if grep -q '^InvalidVmAccessDirective' /etc/ssh/sshd_config; then exit 1; fi
+if iptables -C INPUT -p tcp -m tcp --dport 22 -j REJECT; then exit 1; fi
+if iptables -C OUTPUT -p tcp -m tcp --sport 22 -j DROP; then exit 1; fi
 iptables -C INPUT -p tcp -m tcp --dport 22 -j ACCEPT
 mkdir -p /var/cache/vmaccess
 printf '\n# vmaccess-restore-marker\n' >> /etc/ssh/sshd_config
@@ -665,7 +670,7 @@ printf '\n# changed-after-backup\n' >> /etc/ssh/sshd_config
         $null = Invoke-GuestCommand @'
 /usr/sbin/sshd -t
 grep -q '^# vmaccess-restore-marker' /etc/ssh/sshd_config
-! grep -q '^# changed-after-backup' /etc/ssh/sshd_config
+if grep -q '^# changed-after-backup' /etc/ssh/sshd_config; then exit 1; fi
 test ! -e /var/cache/vmaccess/backup
 printf '\nInvalidVmAccessDirective yes\n' >> /etc/ssh/sshd_config
 '@
@@ -723,7 +728,7 @@ function Start-Validation {
     $null = New-Item -ItemType Directory -Path $script:OutputDirectory, $script:PrivateDirectory -Force
     # Results and private build staging must not be readable by other users.
     foreach ($directory in @($script:OutputDirectory, $script:PrivateDirectory)) {
-        $acl = Get-Acl -LiteralPath $directory
+        $acl = [Security.AccessControl.DirectorySecurity]::new()
         $acl.SetAccessRuleProtection($true, $false)
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, 'FullControl',
@@ -862,7 +867,8 @@ function Start-Validation {
         }
     }
     finally {
-        Write-JsonFile (Join-Path $script:OutputDirectory 'results.json') @($script:Results)
+        try { Write-JsonFile (Join-Path $script:OutputDirectory 'results.json') @($script:Results) }
+        catch { Write-Step "RESULTS WRITE FAILED: $($_.Exception.Message)" }
         if ($script:GroupCreated -and -not $KeepResources -and -not $script:DiagnosticsFailed) {
             $previousDeadline = $script:OperationDeadline
             $script:OperationDeadline = Get-OperationDeadline 1200
@@ -889,9 +895,9 @@ function Start-Validation {
         try { Remove-PrivateArguments }
         catch {
             Write-Step "LOCAL CLEANUP FAILED: $($_.Exception.Message)"
-            if (-not $failure) { $failure = $_ }
+            if (-not $failure) { throw }
         }
-        Write-Step "Results saved in $script:OutputDirectory"
+        Write-Step "Results directory: $script:OutputDirectory"
     }
     if ($failure) { throw $failure }
 }
