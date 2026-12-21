@@ -12,7 +12,10 @@ distribution containing `make`, `zip`, and `python3`:
 
 The signed-in subscription is used unless `-SubscriptionId` is supplied. The
 identity needs resource creation and role-assignment permissions. Each run creates
-a uniquely named, tagged, **billable** resource group. Normally it is deleted and
+a uniquely named, tagged, **billable** resource group. A new run checks that its
+resource group does not already exist before creating it; a name collision or
+failed existence check aborts without claiming or deleting the group.
+Normally it is deleted and
 deletion is verified, including after failures. `-KeepResources` preserves it for
 investigation. Failure to collect diagnostics also preserves it rather than losing
 the only copy of the logs. Inspect `resources.json` in the output directory and

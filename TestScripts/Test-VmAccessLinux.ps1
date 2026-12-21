@@ -766,6 +766,9 @@ function Start-Validation {
             $script:VmCreated = $true
         }
         else {
+            $group = Invoke-Arm GET "$script:GroupId`?api-version=2022-09-01" -AllowFailure
+            if ($group.StatusCode -eq 200) { throw "Resource group $script:Group already exists; refusing to claim ownership." }
+            if ($group.StatusCode -ne 404) { throw "Resource group existence check failed: HTTP $($group.StatusCode); refusing creation." }
             $null = Invoke-Arm PUT "$script:GroupId`?api-version=2022-09-01" @{
                 location = $Region; tags = @{ Purpose = 'VmAccessLocalValidation'; RunId = $script:RunId }
             }

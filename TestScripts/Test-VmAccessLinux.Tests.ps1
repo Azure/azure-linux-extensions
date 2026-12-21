@@ -558,6 +558,67 @@ iptables() { [[ "$*" == *ACCEPT* || "$*" == *"$forbidden"* ]]; }
             }
         }
     }
+    Test-Check 'new runs reject existing groups and failed existence checks without writes or deletion' {
+        function Build-VmAccess { }
+        function Invoke-Az {
+            param($Arguments, $Activity)
+            if ($Arguments[0] -eq 'account') { return @{ id = 'test-subscription' } }
+            return @{ endpoints = @{ resourceManager = 'https://management.azure.com/' } }
+        }
+        function Invoke-Arm {
+            param($Method, $Uri, $Body, [switch] $AllowFailure)
+            $script:GroupRequests.Add($Method)
+            Assert-True ($Method -eq 'GET' -and $AllowFailure) 'Existence check attempted a write or deletion'
+            Assert-True ($Uri -eq "$script:GroupId`?api-version=2022-09-01") 'Checked the wrong resource group'
+            if ($script:GroupCheckStatus -eq 'timeout') { throw [TimeoutException]::new('existence check timed out') }
+            return @{ StatusCode = $script:GroupCheckStatus; Body = @{ tags = @{ RunId = $script:RunId } } }
+        }
+        foreach ($status in @(200, 403, 500, 204, 'timeout')) {
+            $OutputDirectory = Join-Path $testDirectory "group-check-$status"
+            $script:GroupCheckStatus = $status
+            $script:GroupRequests = [Collections.Generic.List[string]]::new()
+            $expected = switch ($status) {
+                200 { 'already exists; refusing to claim ownership' }
+                'timeout' { 'existence check timed out' }
+                default { "existence check failed: HTTP $status" }
+            }
+            Assert-Throws { Start-Validation } $expected
+            Assert-True (($script:GroupRequests -join ',') -eq 'GET') 'Existing or unverified group was modified'
+            Assert-True (-not $script:GroupCreated) 'Existing or unverified group was marked as owned'
+            Assert-True (-not (Test-Path -LiteralPath $script:PrivateDirectory)) 'Private staging survived rejected creation'
+        }
+    }
+    Test-Check 'a confirmed absent group is created with ownership tags and cleaned up after failure' {
+        $OutputDirectory = Join-Path $testDirectory 'group-create'
+        $script:GroupRequests = [Collections.Generic.List[string]]::new()
+        function Build-VmAccess { }
+        function Invoke-Az {
+            param($Arguments, $Activity)
+            if ($Arguments[0] -eq 'account') { return @{ id = 'test-subscription' } }
+            return @{ endpoints = @{ resourceManager = 'https://management.azure.com/' } }
+        }
+        function Invoke-Arm {
+            param($Method, $Uri, $Body, [switch] $AllowFailure)
+            $script:GroupRequests.Add($Method)
+            Assert-True ($Uri -eq "$script:GroupId`?api-version=2022-09-01") 'Requested the wrong resource group'
+            if ($Method -eq 'GET' -and $AllowFailure) { return @{ StatusCode = 404 } }
+            if ($Method -eq 'PUT') {
+                Assert-True (($script:GroupRequests -join ',') -eq 'GET,PUT') 'Created group before checking absence'
+                Assert-True ($Body.location -eq $Region) 'Creation region changed'
+                Assert-True ($Body.tags.RunId -eq $script:RunId) 'Missing ownership tag'
+                Assert-True ($Body.tags.Purpose -eq 'VmAccessLocalValidation') 'Missing purpose tag'
+                return @{ StatusCode = 201 }
+            }
+            if ($Method -eq 'GET') { return @{ Body = @{ tags = @{ RunId = $script:RunId } } } }
+            if ($Method -eq 'DELETE') { return @{ StatusCode = 202 } }
+            throw "Unexpected ARM method: $Method"
+        }
+        function Deploy-Template { throw 'stop after group creation' }
+        function Wait-Operation { }
+        Assert-Throws { Start-Validation } 'stop after group creation'
+        Assert-True (($script:GroupRequests -join ',') -eq 'GET,PUT,GET,DELETE,GET') 'Owned group creation or cleanup changed'
+        Assert-True (-not (Test-Path -LiteralPath $script:PrivateDirectory)) 'Private staging survived creation failure'
+    }
     Test-Check 'result and trace write failures cannot bypass cloud or private cleanup' {
         $OutputDirectory = Join-Path $testDirectory 'persistence-failure'
         $script:CleanupRequests = [Collections.Generic.List[string]]::new()
