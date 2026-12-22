@@ -62,7 +62,8 @@ def DistInfo(logger=None):
             distinfo[0] = distinfo[0].strip()
             return distinfo
         if 'Linux' in platform.system():
-            distinfo = ["Default"]
+            # The version is unknown here; patching classes still read distro_info[1].
+            distinfo = ["Default", ""]
             # On Python 3.8+ linux_distribution is removed; detect via /etc/os-release
             osr = read_os_release()
             if osr.get("ID") == "azurelinux":
