@@ -4,8 +4,12 @@ parallel = True
 source =
     main
     ${VMBACKUP_COVERAGE_TEMP}
+# WaagentLib.py is a bundled copy of the old Azure Linux agent. Its risk is
+# failing to import on some Python version, which test_source_compat and
+# test_waagent_util cover; line coverage of it would only dilute the total.
+# Keep in sync with test_source_compat.ALLOWED_OMITS.
 omit =
-    ${VMBACKUP_COVERAGE_TEMP}/vmbackup-test-ext-*/main/WaagentLib.py
+    */main/WaagentLib.py
     ${VMBACKUP_COVERAGE_TEMP}/vmbackup-test-ext-*/main/Utils/__init__.py
 
 [paths]
