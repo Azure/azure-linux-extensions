@@ -1,6 +1,7 @@
 """Shared helpers for VMBackup unit tests."""
 
 import contextlib
+import inspect
 import os
 import sys
 import types
@@ -20,10 +21,16 @@ def purge_modules(*names):
 def patch_attr(test, obj, name, value):
     """Set ``obj.name`` to ``value`` until ``test`` finishes.
 
+    For classes the raw ``__dict__`` entry is restored, so static and class
+    methods keep their descriptors and inherited attributes are un-shadowed.
+
     TODO: switch to unittest.mock.patch.object once Python 2.7 support ends.
     """
     missing = object()
-    original = getattr(obj, name, missing)
+    if inspect.isclass(obj):
+        original = obj.__dict__.get(name, missing)
+    else:
+        original = getattr(obj, name, missing)
     setattr(obj, name, value)
     if original is missing:
         test.addCleanup(delattr, obj, name)
