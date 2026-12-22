@@ -146,7 +146,10 @@ class BackuploggerTests(unittest.TestCase):
                 self.assertIn(console_text, self._console_text(), name)
             else:
                 self.assertNotIn("frozen", self._console_text(), name)
-            self.assertIn(buffer, logger.msg, name)
+            if buffer:
+                self.assertIn(buffer, logger.msg, name)
+            else:
+                self.assertEqual("", logger.msg, name)
 
     def test_commit(self):
         cases = [
