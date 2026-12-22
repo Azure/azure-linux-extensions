@@ -597,6 +597,7 @@ class HandlerUtilityTests(_HandlerUtilTestCase):
                 else "[SnapshotThread]\nWriteLog = %s\n" % write_log)
             self._remove(log_file)
             handler = self._handler()
+            handler.log_message = ""
             py2_log = []
             handler._log = py2_log.append
             handler.logging_file = logging_file
