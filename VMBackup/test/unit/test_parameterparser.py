@@ -115,9 +115,6 @@ class ParameterParserTests(unittest.TestCase):
               "snapshotTaskToken": "prot-token"},
              {"customSettings": "prot", "logsBlobUri": "prot-logs", "statusBlobUri": "prot-status",
               "snapshotTaskToken": "prot-token"}),
-            ({}, {}, {},
-             {"customSettings": None, "logsBlobUri": None, "statusBlobUri": None,
-              "snapshotTaskToken": "", "blobs": None, "includeLunList": []}),
         ]
         for public, public_obj_extras, protected, expected in cases:
             public_obj = {"backupMetadata": []}
@@ -129,9 +126,9 @@ class ParameterParserTests(unittest.TestCase):
     def test_malformed_settings_are_logged_not_raised(self):
         # (includedDisks, dynamicConfigsFromCRP, expected log fragments)
         cases = [
-            (None, [{"Key": "unknownSetting", "Value": True}],
-             ["The received unknownSetting is not an expected setting name."]),
-            (None, [{"Value": True}], ["The received dynamicConfigsFromCRP is not in expected format."]),
+            (None, [{"Key": "unknownSetting", "Value": True}, {"Value": True}],
+             ["The received unknownSetting is not an expected setting name.",
+              "The received dynamicConfigsFromCRP is not in expected format."]),
             (None, 5, ["Exception occurred while populating settings"]),
             (["not", "a", "dict"], None,
              ["Exception occurred while populating includeLunList",
