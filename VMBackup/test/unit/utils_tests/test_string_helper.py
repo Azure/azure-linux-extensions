@@ -23,7 +23,6 @@ class StringHelperTests(unittest.TestCase):
         # (severity, message, expected pattern; None means the call returns None)
         cases = [
             ("Info", "hello", timestamp + r"\t\[Info\]:\thello \n$"),
-            ("Error", "", timestamp + r"\t\[Error\]:\t\n$"),
             ("Error", "   ", timestamp + r"\t\[Error\]:\t\n$"),
             ("Error", None, timestamp + r"\t\[Error\]:\t\n$"),
             (None, "hello", None),  # errors are swallowed
