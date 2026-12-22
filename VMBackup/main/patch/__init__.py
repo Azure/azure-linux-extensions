@@ -36,7 +36,7 @@ from patch.AzureLinuxPatching import AzureLinuxPatching
 from Utils.DistroUtil import read_os_release
 
 # Define the function in case waagent(<2.0.4) doesn't have DistInfo()
-def DistInfo():
+def DistInfo(logger=None):
     try:
         if 'FreeBSD' in platform.system():
             release = re.sub('\\-.*$', '', str(platform.release()))
@@ -86,7 +86,8 @@ def DistInfo():
             return platform.dist()
     except Exception as e:
         errMsg = 'Failed to retrieve the distinfo with error: %s, stack trace: %s' % (str(e), traceback.format_exc())
-        logger.log(errMsg)
+        if logger is not None:
+            logger.log(errMsg)
         distinfo = ['Abstract','1.0']
         return distinfo
 
@@ -95,10 +96,11 @@ def GetMyPatching(logger):
     Return MyPatching object.
     NOTE: Logging is not initialized at this point.
     """
-    dist_info = DistInfo()
+    dist_info = DistInfo(logger)
     if 'Linux' in platform.system():
         Distro = dist_info[0]
     else: # I know this is not Linux!
+        Distro = 'Default'
         if 'FreeBSD' in platform.system():
             Distro = platform.system()
         if 'NS-BSD' in platform.system():
@@ -108,7 +110,8 @@ def GetMyPatching(logger):
     Distro = Distro.strip(' ')
     orig_distro = Distro
     patching_class_name = Distro + 'Patching'
-    if patching_class_name not in globals():
+    # Names like AbstractPatching resolve to submodules here, not classes.
+    if not isinstance(globals().get(patching_class_name), type):
         if ('SuSE'.lower() in Distro.lower()):
             Distro = 'SuSE'
         elif ('Ubuntu'.lower() in Distro.lower()):

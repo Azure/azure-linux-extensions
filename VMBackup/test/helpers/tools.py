@@ -17,6 +17,20 @@ def purge_modules(*names):
         sys.modules.pop(name, None)
 
 
+def patch_attr(test, obj, name, value):
+    """Set ``obj.name`` to ``value`` until ``test`` finishes.
+
+    TODO: switch to unittest.mock.patch.object once Python 2.7 support ends.
+    """
+    missing = object()
+    original = getattr(obj, name, missing)
+    setattr(obj, name, value)
+    if original is missing:
+        test.addCleanup(delattr, obj, name)
+    else:
+        test.addCleanup(setattr, obj, name, original)
+
+
 LINUX_ONLY_MODULES = ("fcntl", "pwd")
 
 
