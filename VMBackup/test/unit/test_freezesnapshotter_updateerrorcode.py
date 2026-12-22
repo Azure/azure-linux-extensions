@@ -11,10 +11,13 @@ _MAIN_DIR = os.path.abspath(
 if _MAIN_DIR not in sys.path:
     sys.path.insert(0, _MAIN_DIR)
 
-from freezesnapshotter import FreezeSnapshotter
-from common import CommonVariables
-from ExtensionErrorCodeHelper import ExtensionErrorCodeEnum
-from Utils import HandlerUtil
+from test.helpers.tools import linux_only_module_stubs
+
+with linux_only_module_stubs():
+    from freezesnapshotter import FreezeSnapshotter
+    from common import CommonVariables
+    from ExtensionErrorCodeHelper import ExtensionErrorCodeEnum
+    from Utils import HandlerUtil
 
 
 class _FakeLogger(object):
