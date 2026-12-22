@@ -20,6 +20,12 @@ class HostSnapshotObjectsTests(unittest.TestCase):
     def test_convert_to_dictionary(self):
         # (object, expected dictionary)
         cases = [
+            (HostSnapshotObjects.HostDoSnapshotRequestBody("task", ["d1"], {"s": 1}, "token", [{"m": 1}]),
+             {"taskId": "task", "diskIds": ["d1"], "settings": {"s": 1}, "snapshotTaskToken": "token",
+              "snapshotMetadata": [{"m": 1}]}),
+            (HostSnapshotObjects.HostDoSnapshotRequestBody("task", [], None, "token", [], 60),
+             {"taskId": "task", "diskIds": [], "settings": None, "snapshotTaskToken": "token",
+              "snapshotMetadata": [], "instantAccessDurationMinutes": 60}),
             (HostSnapshotObjects.HostPreSnapshotRequestBody("task", "token"),
              {"taskId": "task", "snapshotTaskToken": "token"}),
             (HostSnapshotObjects.HostPreSnapshotRequestBody("task", "token", {"isSnapshotTtlEnabled": True}),
