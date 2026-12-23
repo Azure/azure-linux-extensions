@@ -28,6 +28,7 @@ with linux_only_module_stubs():
     from common import CommonVariables
 
 ErrorEnum = ExtensionErrorCodeHelper.ExtensionErrorCodeEnum
+SNAPSHOT_ERROR = ErrorEnum.FailedSnapshotLimitReached
 CV = CommonVariables
 SUCCESS = CV.PrePost_PluginStatus_Success
 APP_OK_MSG = "Enable Succeeded with App Consistent Snapshot"
@@ -218,6 +219,9 @@ class DaemonTestBase(unittest.TestCase):
         def freeze_snapshot(timeout):
             r.freezes.append((timeout, handle.g_fsfreeze_on))
             handle.run_result, handle.run_status = env["freeze_result"]
+            if handle.run_result != CV.success:
+                # FreezeSnapshotter.doFreezeSnapshot records its error code on failure.
+                r.hutil.SetExtErrorCode(SNAPSHOT_ERROR)
         self.patch("freeze_snapshot", freeze_snapshot)
 
         class _Workload(object):
@@ -372,7 +376,7 @@ class DaemonBackupFlowTest(DaemonTestBase):
             ("pre fails", {"wl_pre_errors": ["timeout"], "wl_error": warning},
              CV.success, CV.FailedPrepostPreScriptFailed, ["pre", "post"], [True],
              "Workload Patch failed with warning message: db not quiesced"),
-            ("snapshot fails", {"freeze_result": (CV.error, "error")}, CV.error, ErrorEnum.error,
+            ("snapshot fails", {"freeze_result": (CV.error, "error")}, CV.error, SNAPSHOT_ERROR,
              ["pre", "post"], [True], "Enable failed in fsfreeze snapshot flow"),
         ]
         for name, options, result, code, workload_calls, freezes, message in cases:
@@ -414,7 +418,7 @@ class DaemonBackupFlowTest(DaemonTestBase):
              CV.FailedPrepostPostScriptFailed, CV.FailedPrepostPostScriptFailed, ["pre", "post"], True, True,
              "PostScript failed for the plugin p2"),
             ("post stops after failed snapshot", {"post": post_stop, "freeze_result": (CV.error, "error")},
-             CV.error, CV.FailedPrepostPostScriptFailed, ["pre", "post"], True, True, ""),
+             CV.error, SNAPSHOT_ERROR, ["pre", "post"], True, True, ""),
             ("precheck fails, no backup", {"precheck": (mismatch, False, True)}, mismatch, mismatch, [], False, True,
              "Plugin Host Precheck Failed"),
             ("precheck fails, backup continues", {"precheck": (mismatch, True, True)}, CV.success, mismatch, [],
