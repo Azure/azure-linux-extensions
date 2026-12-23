@@ -183,8 +183,10 @@ class PluginHostTests(unittest.TestCase):
             # case, config text, plugin config file, expected result,
             #   (timeout, plugins loaded, poll time)
             ("no options", "", None, (success, True, True), (1800, [], 3)),
-            ("plugin loads, timeout capped", "timeoutInSeconds = 600\n" + plugin,
+            ("plugin loads, timeout under the limit", "timeoutInSeconds = 600\n" + plugin,
              (0o100600, 0), (success, False, False), (600, [PLUGIN_MODULE], 2)),
+            ("timeout above the limit is capped", "timeoutInSeconds = 3600\n" + plugin,
+             (0o100600, 0), (success, False, False), (1800, [PLUGIN_MODULE], 2)),
             ("plugin config missing", plugin, None,
              (CommonVariables.FailedPrepostPluginConfigNotFound, True, True), (1800, [], 3)),
             ("plugin config executable", plugin, (0o100700, 0),
