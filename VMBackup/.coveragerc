@@ -18,6 +18,6 @@ vmbackup_source =
     ${VMBACKUP_COVERAGE_TEMP}/vmbackup-test-ext-*/main
 
 [report]
-fail_under = 8.45
+fail_under = 13.07
 precision = 2
 show_missing = True
