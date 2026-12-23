@@ -142,10 +142,14 @@ class BackuploggerTests(unittest.TestCase):
                     self.assertIn(part, message[position:], name)
                     position = message.index(part, position) + len(part)
                 self.assertEqual(level, logged_level, name)
+                expected = "".join(parts)
+                for unwanted in ("frozen", FREEZE_START):
+                    if unwanted not in expected:
+                        self.assertNotIn(unwanted, message, name)
             if console_text:
                 self.assertIn(console_text, self._console_text(), name)
             else:
-                self.assertNotIn("frozen", self._console_text(), name)
+                self.assertEqual("", self._console_text(), name)
             if buffer:
                 self.assertIn(buffer, logger.msg, name)
             else:
