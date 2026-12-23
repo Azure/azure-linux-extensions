@@ -104,6 +104,8 @@ class EventLoggerTests(unittest.TestCase):
         for (name, setting, level, message, current_len, errors, log_event,
              queued, parts, enabled) in cases:
             logger = EventLogger(self.events, setting)
+            previous = "p" * current_len
+            logger.current_message = previous
             logger.current_message_len = current_len
             logger.event_logging_error_count = errors
             if log_event:
@@ -111,6 +113,10 @@ class EventLoggerTests(unittest.TestCase):
             logger.trace_message(level, message)
 
             self.assertEqual(queued, logger.event_queue.qsize(), name)
+            if previous:
+                self.assertEqual(previous,
+                                 logger.event_queue.get()["Message"], name)
+                self.assertNotIn(previous, logger.current_message, name)
             if parts:
                 for part in parts:
                     self.assertIn(part, logger.current_message, name)
