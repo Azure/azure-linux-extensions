@@ -615,7 +615,7 @@ class ProcessAndServiceTest(HandleTestBase):
             self.set_globals(backup_logger=logger)
             patch_attr(self, sys, "executable", executable)
             handle.create_host_based_systemd_service()
-            self.assertEqual(written, files.get(SERVICE_FILE) if written else None, name)
+            self.assertEqual(written or original.get(SERVICE_FILE), files.get(SERVICE_FILE), name)
             self.assertEqual(commands, proc.commands, name)
             self.assertEqual([SERVICE_FILE] if written and SERVICE_FILE in original else [],
                              removed, name)
