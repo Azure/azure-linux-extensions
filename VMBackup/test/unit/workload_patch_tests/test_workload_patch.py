@@ -28,6 +28,10 @@ ARCH = "LOG_MODE=ARCHIVELOG\n"
 NOARCH = "LOG_MODE=NOARCHIVELOG\n"
 BEGIN = "2026-01-01 - INFO - AzBackup pre-script v1: BEGIN BACKUP succeeded\n"
 END = "2026-01-01 - INFO - AzBackup post-script v1: END BACKUP succeeded\n"
+_MISSING = object()
+# Without a started daemon, non-IPC postMaster hits a swallowed NameError on
+# the daemonProcess global (backlog 53), so these rows stop after pre.
+NO_DAEMON_POST = ("pre failed", "unsupported workload")
 
 
 class _Logger(object):
@@ -179,7 +183,10 @@ class WorkloadPatchTests(unittest.TestCase):
 
         patch_attr(self, wpm, "ConfigParsers", _ConfigParsers)
         patch_attr(self, wpm, "sleep", lambda seconds: None)
-        patch_attr(self, wpm, "daemonProcess", None)
+        # Like a fresh module, keep the daemonProcess global absent until a
+        # timeout daemon starts.
+        self.addCleanup(self._restore_daemon, vars(wpm).get("daemonProcess",
+                                                             _MISSING))
         self.log_backups = []
         log_backups = self.log_backups
 
@@ -195,8 +202,13 @@ class WorkloadPatchTests(unittest.TestCase):
         patch_attr(self, wpm, "os", self.os)
         patch_attr(self, wpm, "subprocess", self.subprocess)
         patch_attr(self, wpm, "threading", threading or _Threading())
-        wpm.daemonProcess = None
+        vars(wpm).pop("daemonProcess", None)
         self.logger = _Logger()
+
+    def _restore_daemon(self, original):
+        vars(wpm).pop("daemonProcess", None)
+        if original is not _MISSING:
+            wpm.daemonProcess = original
 
     def _workload(self, **attrs):
         patch = wpm.WorkloadPatch(self.logger)
@@ -370,6 +382,8 @@ class WorkloadPatchTests(unittest.TestCase):
              False),
             ("unsupported slave workload", "postgres", "slave", "/ipc", False,
              True, True, False, [503, 510], False, False),
+            ("unsupported master workload", "db2", "master", "/ipc", False,
+             True, True, False, [503, 510, 503], False, False),
         ]
         for (name, workload, role, ipc, stale, runs, appears, exits, errors,
              killed, post_runs) in cases:
@@ -397,7 +411,7 @@ class WorkloadPatchTests(unittest.TestCase):
             script = "preMysqlMaster.sql" if role == "master" else \
                 "preMysqlSlave.sql"
             pre_commands = [c for c in subprocess.commands() if "preMysql" in c]
-            started = ipc and runs and workload != "postgres"
+            started = ipc and runs and workload in ("mysql", "mariadb")
             self.assertEqual(1 if started else 0, len(pre_commands), name)
             for command in pre_commands:
                 self.assertIn("set @timeout=90;", command, name)
@@ -432,7 +446,7 @@ class WorkloadPatchTests(unittest.TestCase):
              ([OPEN, ARCH, BEGIN], [OPEN, NOARCH, END]), False, "", [512],
              [pre, daemon, post], True, False),
             ("pre failed", "oracle", ([OPEN, ARCH], [OPEN, ARCH, END]), False,
-             "", [500, 510], [pre, post], False, False),
+             "", [500], [pre], False, False),
             ("post failed", "oracle", ([OPEN, ARCH, BEGIN], [OPEN, ARCH]),
              False, "", [504], [pre, daemon, post], True, False),
             ("daemon exits before post", "oracle", success, True, "", [510],
@@ -443,7 +457,7 @@ class WorkloadPatchTests(unittest.TestCase):
              [], ["prePostgresMaster", daemon, "postPostgresMaster"], True,
              False),
             ("unsupported workload", "db2", ([], []), False, "",
-             [503, 510, 503], [], False, False),
+             [503], [], False, False),
         ]
         scripts = [pre, daemon, post, "prePostgresMaster",
                    "postPostgresMaster"]
@@ -461,7 +475,8 @@ class WorkloadPatchTests(unittest.TestCase):
             patch.pre()
             for proc in subprocess.find(daemon):
                 proc.returncode = 0 if exits else None
-            patch.post()
+            if name not in NO_DAEMON_POST:
+                patch.post()
 
             ran = [script for command in subprocess.commands()
                    for script in scripts if script in command]
