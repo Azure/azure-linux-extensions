@@ -262,6 +262,7 @@ class FreezeSnapshotterTests(unittest.TestCase):
         ok = [_SnapInfo(uri="https://a/blob?snapshot=1")]
         guest_result = (CV.success, "success", ok, False, False, False, False)
         other_result = (CV.success, "success", ok, False, False, False)
+        rate = "The rate of snapshot blob calls is exceeded"
         # (case, mode, method called, its result, expected run_result, expected error codes)
         cases = [
             ("only guest", CV.onlyGuest, "takeSnapshotFromGuest", guest_result, CV.success, []),
@@ -271,6 +272,9 @@ class FreezeSnapshotterTests(unittest.TestCase):
              (CV.error, "error", None, True, False, False), CV.error, [EC.success]),
             ("only host unable to sleep", CV.onlyHost, "takeSnapshotFromOnlyHost",
              (CV.success, "success", ok, False, True, False), CV.error, [EC.success]),
+            ("guest then host rate exceeded", CV.firstGuestThenHost, "takeSnapshotFromFirstGuestThenHost",
+             (CV.success, "success", [_SnapInfo(ok=False, error=rate)], False, False, False),
+             CV.FailedRetryableSnapshotRateExceeded, [EC.FailedRetryableSnapshotRateExceeded]),
             ("unknown mode", "somethingElse", "takeSnapshotFromFirstHostThenGuest",
              other_result, CV.success, []),
         ]
