@@ -5,7 +5,7 @@
     <SchemaVersion>2.0</SchemaVersion>
     <ProjectGuid>{a09c7cdb-874f-4214-bab2-90f888eac208}</ProjectGuid>
     <ProjectHome>.</ProjectHome>
-    <StartupFile>test\handle.py</StartupFile>
+    <StartupFile>main\handle.py</StartupFile>
     <SearchPath>
     </SearchPath>
     <WorkingDirectory>.</WorkingDirectory>
@@ -58,7 +58,6 @@
     <Compile Include="main\__init__.py" />
     <Compile Include="mkstub.py" />
     <Compile Include="setup.py" />
-    <Compile Include="test\handle.py" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="HandlerManifest.json" />
@@ -66,7 +65,6 @@
     <Content Include="README.txt" />
     <Content Include="references" />
     <Content Include="test.ps1" />
-    <Content Include="test\handle.py~" />
     <Content Include="VMBackupForLinuxExtension-0.1.0.9.xml" />
     <Content Include="VMBackupForLinuxExtension-0.1.0.91.xml" />
   </ItemGroup>
