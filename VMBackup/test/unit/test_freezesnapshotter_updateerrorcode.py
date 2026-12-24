@@ -6,15 +6,19 @@ import unittest
 
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_MAIN_DIR = os.path.abspath(
-    os.path.join(_HERE, os.pardir, os.pardir, "main"))
-if _MAIN_DIR not in sys.path:
-    sys.path.insert(0, _MAIN_DIR)
+_VMBACKUP_DIR = os.path.abspath(os.path.join(_HERE, os.pardir, os.pardir))
+_MAIN_DIR = os.path.join(_VMBACKUP_DIR, "main")
+for _path in (_VMBACKUP_DIR, _MAIN_DIR):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
-from freezesnapshotter import FreezeSnapshotter
-from common import CommonVariables
-from ExtensionErrorCodeHelper import ExtensionErrorCodeEnum
-from Utils import HandlerUtil
+from test.helpers.tools import linux_only_module_stubs
+
+with linux_only_module_stubs():
+    from freezesnapshotter import FreezeSnapshotter
+    from common import CommonVariables
+    from ExtensionErrorCodeHelper import ExtensionErrorCodeEnum
+    from Utils import HandlerUtil
 
 
 class _FakeLogger(object):
