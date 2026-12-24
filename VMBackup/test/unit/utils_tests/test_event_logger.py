@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -23,6 +24,9 @@ except ImportError:
 from test.helpers.tools import patch_attr
 from Utils import EventLoggerUtil as el
 from Utils.LogHelper import LoggingConstants
+
+CHUNK_HEADER = re.compile(
+    r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z \[(\d+)/(\d+)\] ")
 
 EventLogger = el.EventLogger
 
@@ -78,6 +82,7 @@ class EventLoggerTests(unittest.TestCase):
 
     def test_trace_message(self):
         limit = LoggingConstants.MaxMessageLengthPerEvent
+        long_message = "".join(chr(97 + i % 26) for i in range(6000))
 
         def raise_error(message):
             raise ValueError("queue")
@@ -95,7 +100,7 @@ class EventLoggerTests(unittest.TestCase):
             ("full current event is queued first", 2, "Warning", "w",
              limit, 0, None, 1, ["[Warning]:\tw "], True),
             ("long Error message is split into chunks", 0, "Error",
-             "x" * 6000, 0, 0, None, 2, ["[3/3]"], True),
+             long_message, 0, 0, None, 2, ["[3/3]"], True),
             ("a queueing error is counted", 0, "Error", "e", 0, 0,
              raise_error, 0, [], True),
             ("more than 10 errors disable event logging", 0, "Error", "e", 0,
@@ -113,10 +118,14 @@ class EventLoggerTests(unittest.TestCase):
             logger.trace_message(level, message)
 
             self.assertEqual(queued, logger.event_queue.qsize(), name)
+            events = [logger.event_queue.get()["Message"]
+                      for _ in range(queued)]
             if previous:
-                self.assertEqual(previous,
-                                 logger.event_queue.get()["Message"], name)
+                self.assertEqual([previous], events, name)
                 self.assertNotIn(previous, logger.current_message, name)
+            if len(message) > LoggingConstants.MaxMessageLenLimit:
+                self._assert_chunks(events + [logger.current_message], level,
+                                    message, name)
             if parts:
                 for part in parts:
                     self.assertIn(part, logger.current_message, name)
@@ -126,6 +135,20 @@ class EventLoggerTests(unittest.TestCase):
             if log_event:
                 self.assertEqual(errors + 1, logger.event_logging_error_count,
                                  name)
+
+    def _assert_chunks(self, texts, level, message, name):
+        # Rebuild the message from the "<time> [i/n] " chunks, in order.
+        pieces = CHUNK_HEADER.split("".join(texts))
+        self.assertEqual("", pieces[0], name)
+        total = len(pieces) // 3
+        self.assertEqual([(str(i), str(total)) for i in range(1, total + 1)],
+                         list(zip(pieces[1::3], pieces[2::3])), name)
+        rebuilt = "".join(pieces[3::3])
+        stamp = rebuilt.split("\t", 1)[0]
+        self.assertTrue(re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?$",
+                                 stamp), name)
+        self.assertEqual("%s\t[%s]:\t%s \n" % (stamp, level, message),
+                         rebuilt, name)
 
     def test_process_and_dispose(self):
         def full_folder(logger):
