@@ -51,8 +51,9 @@ Other folders:
   run directly and import `test.helpers`.
 - Import production modules inside `with linux_only_module_stubs():` so the
   tests also import on Windows.
-- Use the real `waagent`. Replace single attributes per test and restore them
-  with `addCleanup`.
+- Use the real `waagent`. To replace a single attribute (on `waagent` or any
+  other module) for one test, use `patch_attr(self, obj, name, value)` from
+  `test.helpers.tools`; it restores the original with `addCleanup`.
 - Use `Cls.__new__(Cls)` to skip heavy constructors, then set only the
   attributes the code under test uses.
 - Use `tempfile.mkdtemp()` with `addCleanup(shutil.rmtree, path)` for file
