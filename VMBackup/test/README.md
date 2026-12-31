@@ -29,7 +29,9 @@ The file goes in the folder that mirrors the module's folder under `main/`:
 | `main/IaaSExtensionSnapshotService/` | `test/unit/snapshot_service_tests/` |
 
 For example, `main/Utils/DiskUtil.py` is tested in
-`test/unit/utils_tests/test_disk_util.py`.
+`test/unit/utils_tests/test_disk_util.py`. One exception: the per-distro
+`main/patch/*Patching.py` classes differ only in command paths, so they share
+the table-driven `test/unit/patch_tests/test_distro_patching.py`.
 
 Test folders end in `_tests` on purpose. On Python 2.7 a test package named
 `Utils` or `patch` would shadow the production package of the same name.
