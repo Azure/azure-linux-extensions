@@ -10,7 +10,8 @@ import unittest
 
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_VMBACKUP_DIR = os.path.abspath(os.path.join(_HERE, os.pardir, os.pardir))
+_VMBACKUP_DIR = os.path.abspath(
+    os.path.join(_HERE, os.pardir, os.pardir, os.pardir))
 _MAIN_DIR = os.path.join(_VMBACKUP_DIR, "main")
 if _VMBACKUP_DIR not in sys.path:
     sys.path.insert(0, _VMBACKUP_DIR)
