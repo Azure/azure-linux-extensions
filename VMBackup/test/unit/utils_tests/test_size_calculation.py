@@ -158,6 +158,7 @@ class SizeCalculationTests(unittest.TestCase):
             (_ParaParser('{"isOnlyOSDiskBackupEnabled": false}', {"isAnyDiskExcluded": True}, [1, 2]),
              False, "none", True, False),
             (_ParaParser('not json'), False, None, False, True),
+            (_ParaParser('', {}, ''), False, None, False, True),
         ]
         for parser, os_only, billing_type, any_excluded, lun_list_empty in cases:
             calc = self._calc(parser)
@@ -176,20 +177,25 @@ class SizeCalculationTests(unittest.TestCase):
             _row("srv:/export", 400, "/mnt/nfs"),
             _row("//server/share", 500, "/mnt/smb"),
             _row("/dev/loop0", 60, "/snap/core"),
+            _row("/dev/loop1", 50, "/images"),
             _row("/dev/sdc1", 70, "/run/gluster/snaps/x/brick2"),
             _row("/dev/sdd1", 80, "/boot/efi"),
             # df wraps a long device name onto its own line.
             "/dev/mapper/rootvg-a-very-long-logical-volume-name",
-            "               100000  900 90000 5% /data",
+            "               100000  800 90000 5% /data",
+            _row("/dev/sde1", 90, "/data2"),
         )
         file_systems = [
             ("/dev/sda1", "ext4", "/"),
             ("/dev/sdb1", "ext4", "/mnt"),
             ("tmpfs", "tmpfs", "/run"),
             ("srv:/export", "nfs4", "/mnt/nfs"),
+            # loop1 is mounted, so it's billed; loop0 isn't in the mount list.
+            ("/dev/loop1", "ext4", "/images"),
             ("/dev/sdc1", "xfs", "/run/gluster/snaps/x/brick2"),
             ("/dev/sdd1", "vfat", "/boot/efi"),
             ("/dev/mapper/rootvg-a-very-long-logical-volume-name", "ext4", "/data"),
+            ("/dev/sde1", "ext4", "/data2"),
         ]
         expected_telemetry = {
             "tempDisksSize": "2000",
@@ -208,7 +214,8 @@ class SizeCalculationTests(unittest.TestCase):
         ]
         for config, expected_command in cases:
             calc = self._calc(config=config, df_output=df_output, file_systems=file_systems)
-            self.assertEqual(((1000 + 80 + 900) * KB, False), calc.get_total_used_size(), config)
+            self.assertEqual(((1000 + 50 + 80 + 800 + 90) * KB, False), calc.get_total_used_size(),
+                             config)
             self.assertEqual([expected_command], self.subprocess.calls, config)
             self.assertEqual(expected_telemetry, HandlerUtility.telemetry_data, config)
 
@@ -218,30 +225,37 @@ class SizeCalculationTests(unittest.TestCase):
             _row("/dev/sdc1", 300, "/data"),
             _row("/dev/sde1", 50, "/mnt/resource"),
         )
-        # (para_parser, expected billed KB); the resource disk is sde1 and is never billed.
+        # sdb1 is skipped as the temp disk, except in OS-disk-only mode.
+        root_on_sdb1 = _df(_row("/dev/sdb1", 1000, "/"), _row("/dev/sdc1", 300, "/data"))
+        os_only = '{"isOnlyOSDiskBackupEnabled": true}'
+        # (para_parser, df output, expected billed KB, expected telemetry);
+        # the resource disk is sde1 and is never billed.
         cases = [
-            (_ParaParser('{"isOnlyOSDiskBackupEnabled": true}'), 1000),
-            (_ParaParser(), 1000 + 300),
-            (_ParaParser(None, {"isAnyDiskExcluded": False}, [1]), 1000 + 300),
+            (_ParaParser(os_only), df_output, 1000, {"billingType": "os disk"}),
+            (_ParaParser(os_only), root_on_sdb1, 1000, {"billingType": "os disk"}),
+            (_ParaParser(), df_output, 1000 + 300, {}),
+            (_ParaParser(None, {"isAnyDiskExcluded": False}, [1]), df_output, 1000 + 300, {}),
         ]
-        for parser, expected_kb in cases:
-            calc = self._calc(parser, df_output=df_output, resource_disk="sde1")
-            self.assertEqual((expected_kb * KB, False), calc.get_total_used_size(),
-                             (parser.customSettings, parser.includeLunList))
+        for parser, df, expected_kb, expected_telemetry in cases:
+            calc = self._calc(parser, df_output=df, resource_disk="sde1")
+            case = (parser.customSettings, parser.includeLunList, df)
+            self.assertEqual((expected_kb * KB, False), calc.get_total_used_size(), case)
+            self.assertEqual(expected_telemetry, HandlerUtility.telemetry_data, case)
+            self.assertEqual([], self.os.commands, case)
 
     def test_excluded_disks_billed_by_lun(self):
         lsscsi = "\n".join([
             "[0:0:0:0]    disk    Msft     Virtual Disk     1.0   /dev/sda",
             "[1:0:1:0]    disk    Msft     Virtual Disk     1.0   /dev/sdb",
-            "[5:0:0:1]    disk    Msft     Virtual Disk     1.0   /dev/sdc",
+            "[5:0:0:15]   disk    Msft     Virtual Disk     1.0   /dev/sdc",
             "[5:0:0:2]    disk    Msft     Virtual Disk     1.0   /dev/sdd",
         ]) + "\n"
         lsblk = "\n".join([
             "sda", "sda1          /", "sdc", "sdc1          /data", "sdc2",
             "datavg-datalv /lvdata", "sdd", "sdd2          /other",
         ]) + "\n"
-        pvs = "\n".join([
-            "  PV         VG     Fmt  Attr PSize  PFree",
+        pvs_header = "  PV         VG     Fmt  Attr PSize  PFree\n"
+        pvs = pvs_header + "\n".join([
             "  /dev/sdc2  datavg lvm2 a--  10.00g 0",
             "  /dev/sdc3  mixvg  lvm2 a--  10.00g 0",
             "  /dev/sdd1  mixvg  lvm2 a--  10.00g 0",
@@ -258,27 +272,35 @@ class SizeCalculationTests(unittest.TestCase):
         )
         file_systems = [("/dev/sda1", "ext4", "/"), ("/dev/sda15", "vfat", "/boot/efi")]
         all_but_temp = 1000 + 7 + 300 + 40 + 5 + 600
-        # (LUN list, config, lsscsi output, lsblk output, expected (KB, failed), sudo used)
+        expected_telemetry = {
+            "totalsdSize": "1900",
+            "tempDisksSize": "2000",
+            "unknownFSTypeInDf": "['vfat']",
+            "totalUsedunknownFS": "7",
+        }
+        # (LUN list, config, lsscsi, lsblk, pvs output, expected (KB, failed), sudo used)
         cases = [
-            # OS disk (LUN -1) and LUN 1: root, its /boot/efi, sdc1, and datavg
+            # OS disk (LUN -1) and LUN 15: root, its /boot/efi, sdc1, and datavg
             # (all its PVs are on sdc). mixvg is only partly on sdc.
-            ([-1, 1], {}, lsscsi, lsblk, (1000 + 7 + 300 + 40, False), True),
-            ([1], {"sudo_off": 1}, lsscsi, lsblk, (300 + 40, False), False),
+            ([-1, 15], {}, lsscsi, lsblk, pvs, (1000 + 7 + 300 + 40, False), True),
+            ([15], {"sudo_off": 1}, lsscsi, lsblk, pvs, (300 + 40, False), False),
+            # No volume groups: datavg isn't billed.
+            ([-1, 15], {}, lsscsi, lsblk, "", (1000 + 7 + 300, False), True),
             # lsscsi or lsblk returned nothing: marked failed, bill everything.
-            ([1], {}, "", lsblk, (all_but_temp, True), True),
-            ([1], {}, lsscsi, "", (all_but_temp, True), True),
+            ([15], {}, "", lsblk, pvs, (all_but_temp, True), True),
+            ([15], {}, lsscsi, "", pvs, (all_but_temp, True), True),
         ]
-        for luns, config, lsscsi_out, lsblk_out, expected, sudo in cases:
+        for luns, config, lsscsi_out, lsblk_out, pvs_out, expected, sudo in cases:
             parser = _ParaParser(None, {"isAnyDiskExcluded": True}, luns)
             calc = self._calc(parser, config, df_output,
-                              {"lsscsi": lsscsi_out, lsblk_command: lsblk_out, "pvs": pvs},
+                              {"lsscsi": lsscsi_out, lsblk_command: lsblk_out, "pvs": pvs_out},
                               file_systems, ["sda1", "sdb1", "sdc1", "sdd2", "datavg-datalv"])
-            case = (luns, config, lsscsi_out == "", lsblk_out == "")
+            case = (luns, config, lsscsi_out == "", lsblk_out == "", pvs_out)
             self.assertEqual((expected[0] * KB, expected[1]), calc.get_total_used_size(), case)
             prefix = "sudo " if sudo else ""
             self.assertEqual([prefix + "lsscsi", lsblk_command, prefix + "pvs"],
                              self.os.commands, case)
-            self.assertEqual("1900", HandlerUtility.telemetry_data.get("totalsdSize"), case)
+            self.assertEqual(expected_telemetry, HandlerUtility.telemetry_data, case)
 
     def test_failures(self):
         # df output (None: df can't start); each returns (0, failed).
@@ -290,6 +312,8 @@ class SizeCalculationTests(unittest.TestCase):
         for df_output in cases:
             calc = self._calc(df_output=df_output)
             self.assertEqual((0, True), calc.get_total_used_size(), df_output)
+            self.assertEqual([["df", "-k"]], self.subprocess.calls, df_output)
+            self.assertEqual({}, HandlerUtility.telemetry_data, df_output)
 
 
 if __name__ == "__main__":
