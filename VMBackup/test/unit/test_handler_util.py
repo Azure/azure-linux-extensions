@@ -6,13 +6,16 @@ import os
 import shutil
 import sys
 import tempfile
-import types
 import unittest
 
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_MAIN_DIR = os.path.abspath(
-    os.path.join(_HERE, os.pardir, os.pardir, "main"))
+_VMBACKUP_DIR = os.path.abspath(os.path.join(_HERE, os.pardir, os.pardir))
+_MAIN_DIR = os.path.join(_VMBACKUP_DIR, "main")
+if _VMBACKUP_DIR not in sys.path:
+    sys.path.insert(0, _VMBACKUP_DIR)
+
+from test.helpers.tools import linux_only_module_stubs
 
 
 class HandlerUtilityStatusTests(unittest.TestCase):
@@ -28,14 +31,11 @@ class HandlerUtilityStatusTests(unittest.TestCase):
         sys.path.insert(0, _MAIN_DIR)
         self.addCleanup(self._restore_imports)
 
-        # Only the guest-agent dependency is replaced; serialization is real.
-        waagent_util = types.ModuleType("Utils.WAAgentUtil")
-        waagent_util.waagent = types.ModuleType("waagent")
-        sys.modules["Utils.WAAgentUtil"] = waagent_util
-        self.module = importlib.import_module("Utils.HandlerUtil")
-        self.status = importlib.import_module("Utils.Status")
-        self.codes = importlib.import_module("ExtensionErrorCodeHelper")
-        self.common = importlib.import_module("common").CommonVariables
+        with linux_only_module_stubs():
+            self.module = importlib.import_module("Utils.HandlerUtil")
+            self.status = importlib.import_module("Utils.Status")
+            self.codes = importlib.import_module("ExtensionErrorCodeHelper")
+            self.common = importlib.import_module("common").CommonVariables
 
         self._status_dir = tempfile.mkdtemp(prefix="vmbackup-status-test-")
         self.addCleanup(shutil.rmtree, self._status_dir)
