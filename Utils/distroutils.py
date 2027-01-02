@@ -583,7 +583,18 @@ class FedoraDistro(RedhatDistro):
         return retcode
 
     def create_account(self, user, password, expiration, thumbprint, enable_nopasswd):
-        ext_utils.run(['/sbin/usermod', user, '-G', 'wheel'])
+        """
+        Create or update the account like the other distros, then add the user to the wheel group.
+        Returns None if successful, error string on failure.
+        """
+        error_string = super(FedoraDistro, self).create_account(
+            user, password, expiration, thumbprint, enable_nopasswd)
+        if error_string is not None:
+            return error_string
+        if ext_utils.run(['/sbin/usermod', user, '-G', 'wheel']):
+            logger.error("CreateAccount: Failed to add " + user + " to the wheel group.")
+            return "Failed to add user to the wheel group: " + user + "."
+        return None
 
     def delete_account(self, user):
         ext_utils.run(['/sbin/usermod', user, '-G', ''])
